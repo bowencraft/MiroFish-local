@@ -1,203 +1,183 @@
-<div align="center">
+# MiroFish Local
 
-<img src="./static/image/MiroFish_logo_compressed.jpeg" alt="MiroFish Logo" width="75%"/>
+MiroFish Local 是 MiroFish 的本地优先版本，重点是让图谱记忆、中文信息抽取和模拟编排在本地开源栈上运行，不再把 Zep Cloud 当作主运行时依赖。
 
-<a href="https://trendshift.io/repositories/16144" target="_blank"><img src="https://trendshift.io/api/badge/repositories/16144" alt="666ghj%2FMiroFish | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+这个仓库保留 MiroFish 的多智能体模拟工作流，但将图谱/记忆链路替换为本地图谱栈，并针对中文长文、文学文本和模拟输入做了抽取质量优化。
 
-简洁通用的群体智能引擎，预测万物
-</br>
-<em>A Simple and Universal Swarm Intelligence Engine, Predicting Anything</em>
+## 为什么需要本地版本
 
-<a href="https://www.shanda.com/" target="_blank"><img src="./static/image/shanda_logo.png" alt="666ghj%2MiroFish | Shanda" height="40"/></a>
+原始 MiroFish 的图谱记忆链路依赖在线服务。它适合演示，但在以下场景中会受限：
 
-[![GitHub Stars](https://img.shields.io/github/stars/666ghj/MiroFish?style=flat-square&color=DAA520)](https://github.com/666ghj/MiroFish/stargazers)
-[![GitHub Watchers](https://img.shields.io/github/watchers/666ghj/MiroFish?style=flat-square)](https://github.com/666ghj/MiroFish/watchers)
-[![GitHub Forks](https://img.shields.io/github/forks/666ghj/MiroFish?style=flat-square)](https://github.com/666ghj/MiroFish/network)
-[![Docker](https://img.shields.io/badge/Docker-Build-2496ED?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/)
-[![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/666ghj/MiroFish)
+- 需要本地控制实体、关系、证据和图谱记忆。
+- 需要对真实文档做可复现的图谱构建测试。
+- 需要更强的中文人物、地点、头衔、事件、角色、物品、时间和概念抽取。
+- 需要明确掌控和定制化增强链路。
+- 不希望继续围绕 Zep Cloud 的 API 契约演进本地能力。
 
-[![Discord](https://img.shields.io/badge/Discord-Join-5865F2?style=flat-square&logo=discord&logoColor=white)](http://discord.gg/ePf5aPaHnA)
-[![X](https://img.shields.io/badge/X-Follow-000000?style=flat-square&logo=x&logoColor=white)](https://x.com/mirofish_ai)
-[![Instagram](https://img.shields.io/badge/Instagram-Follow-E4405F?style=flat-square&logo=instagram&logoColor=white)](https://www.instagram.com/mirofish_ai/)
+## 本地版本做了哪些定制
 
-[English](./README.md) | [中文文档](./README-ZH.md)
+- **本地图谱栈**：基于 Neo4j + Qdrant 的本地图谱存储、写入和查询服务。
+- **废除 Zep 主链路**：后端图谱构建、读取、搜索和模拟记忆写回不再依赖 `zep-cloud` 或 `ZEP_*`。
+- **中文 IE 管线**：支持 profile 自适应，覆盖核心实体、辅助实体和语义实体层，并加入关系清洗、别名合并和动态关系 schema。
+- **LLM 增强**：可接入 Qwen/OpenAI-compatible API，用于本体生成、文档级规范化、结构化候选抽取、schema 判断和关系增强。
+- **LangGraph 模拟编排**：simulation runner 支持由 LangGraph 驱动主流程，并保留 legacy 回退。
+- **Graphiti sidecar**：Graphiti 被收敛为 sidecar/runtime 后端，而不是同环境 native 依赖。
+- **图谱 enrichment**：构图时自动消除孤立节点，并为节点生成随关系和模拟记忆更新的 summary。
+- **真实案例验收**：包含 Calvino 文学文本、真实项目 smoke、Graphiti runtime 合同和本地图谱质量检查脚本。
 
-</div>
+## 环境要求
 
-## ⚡ 项目概述
+| 工具 | 版本 | 用途 |
+| --- | --- | --- |
+| Node.js | 18+ | 前端和根目录 npm 脚本 |
+| Python | 推荐 3.11 | 后端运行时 |
+| uv | 最新版 | Python 依赖管理 |
+| Docker | 较新版 | Neo4j + Qdrant 本地图谱栈 |
+| LLM API | OpenAI-compatible | Qwen 或其他模型，用于本体和抽取增强 |
 
-**MiroFish** 是一款基于多智能体技术的新一代 AI 预测引擎。通过提取现实世界的种子信息（如突发新闻、政策草案、金融信号），自动构建出高保真的平行数字世界。在此空间内，成千上万个具备独立人格、长期记忆与行为逻辑的智能体进行自由交互与社会演化。你可透过「上帝视角」动态注入变量，精准推演未来走向——**让未来在数字沙盘中预演，助决策在百战模拟后胜出**。
+示例配置默认使用阿里百炼 DashScope 的 OpenAI-compatible 接口，也可以替换为其他兼容模型服务。
 
-> 你只需：上传种子材料（数据分析报告或者有趣的小说故事），并用自然语言描述预测需求</br>
-> MiroFish 将返回：一份详尽的预测报告，以及一个可深度交互的高保真数字世界
+## 快速开始
 
-### 我们的愿景
-
-MiroFish 致力于打造映射现实的群体智能镜像，通过捕捉个体互动引发的群体涌现，突破传统预测的局限：
-
-- **于宏观**：我们是决策者的预演实验室，让政策与公关在零风险中试错
-- **于微观**：我们是个人用户的创意沙盘，无论是推演小说结局还是探索脑洞，皆可有趣、好玩、触手可及
-
-从严肃预测到趣味仿真，我们让每一个如果都能看见结果，让预测万物成为可能。
-
-## 🌐 在线体验
-
-欢迎访问在线 Demo 演示环境，体验我们为你准备的一次关于热点舆情事件的推演预测：[mirofish-live-demo](https://666ghj.github.io/mirofish-demo/)
-
-## 📸 系统截图
-
-<div align="center">
-<table>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图1.png" alt="截图1" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图2.png" alt="截图2" width="100%"/></td>
-</tr>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图3.png" alt="截图3" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图4.png" alt="截图4" width="100%"/></td>
-</tr>
-<tr>
-<td><img src="./static/image/Screenshot/运行截图5.png" alt="截图5" width="100%"/></td>
-<td><img src="./static/image/Screenshot/运行截图6.png" alt="截图6" width="100%"/></td>
-</tr>
-</table>
-</div>
-
-## 🎬 演示视频
-
-### 1. 武汉大学舆情推演预测 + MiroFish项目讲解
-
-<div align="center">
-<a href="https://www.bilibili.com/video/BV1VYBsBHEMY/" target="_blank"><img src="./static/image/武大模拟演示封面.png" alt="MiroFish Demo Video" width="75%"/></a>
-
-点击图片查看使用微舆BettaFish生成的《武大舆情报告》进行预测的完整演示视频
-</div>
-
-### 2. 《红楼梦》失传结局推演预测
-
-<div align="center">
-<a href="https://www.bilibili.com/video/BV1cPk3BBExq" target="_blank"><img src="./static/image/红楼梦模拟推演封面.jpg" alt="MiroFish Demo Video" width="75%"/></a>
-
-点击图片查看基于《红楼梦》前80回数十万字，MiroFish深度预测失传结局
-</div>
-
-> **金融方向推演预测**、**时政要闻推演预测**等示例陆续更新中...
-
-## 🔄 工作流程
-
-1. **图谱构建**：现实种子提取 & 个体与群体记忆注入 & GraphRAG构建
-2. **环境搭建**：实体关系抽取 & 人设生成 & 环境配置Agent注入仿真参数
-3. **开始模拟**：双平台并行模拟 & 自动解析预测需求 & 动态更新时序记忆
-4. **报告生成**：ReportAgent拥有丰富的工具集与模拟后环境进行深度交互
-5. **深度互动**：与模拟世界中的任意一位进行对话 & 与ReportAgent进行对话
-
-## 🚀 快速开始
-
-### 一、源码部署（推荐）
-
-#### 前置要求
-
-| 工具 | 版本要求 | 说明 | 安装检查 |
-|------|---------|------|---------|
-| **Node.js** | 18+ | 前端运行环境，包含 npm | `node -v` |
-| **Python** | ≥3.11, ≤3.12 | 后端运行环境 | `python --version` |
-| **uv** | 最新版 | Python 包管理器 | `uv --version` |
-
-#### 1. 配置环境变量
+1. 安装依赖：
 
 ```bash
-# 复制示例配置文件
-cp .env.example .env
-
-# 编辑 .env 文件，填入必要的 API 密钥
+npm run setup:all
 ```
 
-**必需的环境变量：**
+2. 创建环境变量：
+
+```bash
+cp .env.example .env
+```
+
+3. 编辑 `.env`，至少设置：
 
 ```env
-# LLM API配置（支持 OpenAI SDK 格式的任意 LLM API）
-# 推荐使用阿里百炼平台qwen-plus模型：https://bailian.console.aliyun.com/
-# 注意消耗较大，可先进行小于40轮的模拟尝试
 LLM_API_KEY=your_api_key
 LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
 LLM_MODEL_NAME=qwen-plus
 
-# Zep Cloud 配置
-# 每月免费额度即可支撑简单使用：https://app.getzep.com/
-ZEP_API_KEY=your_zep_api_key
+GRAPH_LLM_API_KEY=your_api_key
+GRAPH_LLM_BASE_URL=https://dashscope.aliyuncs.com/compatible-mode/v1
+GRAPH_LLM_MODEL_NAME=qwen3.5-plus
 ```
 
-#### 2. 安装依赖
+4. 启动本地图谱栈：
 
 ```bash
-# 一键安装所有依赖（根目录 + 前端 + 后端）
-npm run setup:all
+bash scripts/graph-stack-up.sh
 ```
 
-或者分步安装：
+5. 启动 MiroFish：
 
 ```bash
-# 安装 Node 依赖（根目录 + 前端）
-npm run setup
-
-# 安装 Python 依赖（后端，自动创建虚拟环境）
-npm run setup:backend
-```
-
-#### 3. 启动服务
-
-```bash
-# 同时启动前后端（在项目根目录执行）
 npm run dev
 ```
 
-**服务地址：**
+也可以使用本地开发脚本，它会检查并启动图谱栈：
+
+```bash
+bash scripts/dev-host.sh
+```
+
+服务地址：
+
 - 前端：`http://localhost:3000`
 - 后端 API：`http://localhost:5001`
+- Neo4j HTTP：`http://localhost:17474`
+- Qdrant：`http://localhost:6333`
 
-**单独启动：**
-
-```bash
-npm run backend   # 仅启动后端
-npm run frontend  # 仅启动前端
-```
-
-### 二、Docker 部署
+## 图谱栈命令
 
 ```bash
-# 1. 配置环境变量（同源码部署）
-cp .env.example .env
-
-# 2. 拉取镜像并启动
-docker compose up -d
+bash scripts/graph-stack-up.sh
+bash scripts/graph-stack-status.sh
+bash scripts/graph-stack-logs.sh neo4j
+bash scripts/graph-stack-logs.sh qdrant
+bash scripts/graph-stack-down.sh
 ```
 
-默认会读取根目录下的 `.env`，并映射端口 `3000（前端）/5001（后端）`
+## 常用运行开关
 
-> 在 `docker-compose.yml` 中已通过注释提供加速镜像地址，可按需替换
+```env
+GRAPH_STACK_ENABLED=1
+GRAPH_STORE_BACKEND=neo4j_qdrant
+GRAPH_RUNTIME_BACKEND=graph_store
+GRAPH_SIMULATION_ENGINE=langgraph
 
-## 📬 更多交流
+GRAPH_IE_MODE=paddle_uie
+GRAPH_UIE_MODEL=uie-nano
 
-<div align="center">
-<img src="./static/image/QQ群.png" alt="QQ交流群" width="60%"/>
-</div>
+GRAPH_QWEN_NORMALIZER_ENABLED=1
+GRAPH_QWEN_SCHEMA_JUDGE_ENABLED=1
+GRAPH_QWEN_RELATION_ENHANCEMENT_ENABLED=1
+GRAPH_QWEN_STRUCTURED_EXTRACTION_ENABLED=1
 
-&nbsp;
+GRAPH_RUNTIME_BACKEND=graphiti_sidecar
+GRAPHITI_SIDECAR_URL=http://127.0.0.1:8008
+```
 
-MiroFish团队长期招募全职/实习，如果你对多Agent应用感兴趣，欢迎投递简历至：**mirofish@shanda.com**
+`GRAPH_SIMULATION_ENGINE=legacy` 只建议作为 simulation 紧急回退。
 
-## 📄 致谢
+## 本地 UIE 模型
 
-**MiroFish 得到了盛大集团的战略支持和孵化！**
+默认本地信息抽取模式是：
 
-MiroFish 的仿真引擎由 **[OASIS](https://github.com/camel-ai/oasis)** 驱动，我们衷心感谢 CAMEL-AI 团队的开源贡献！
+```env
+GRAPH_IE_MODE=paddle_uie
+GRAPH_UIE_MODEL=uie-nano
+```
 
-## 📈 项目统计
+`uie-nano` 是 PaddleNLP UIE 系列中的小模型，优点是本地启动快、资源消耗低，适合 smoke test、流程联调和低成本开发验证；但它不是复杂中文长文实体/关系抽取的最强选择。
 
-<a href="https://www.star-history.com/#666ghj/MiroFish&type=date&legend=top-left">
- <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=666ghj/MiroFish&type=date&theme=dark&legend=top-left" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=666ghj/MiroFish&type=date&legend=top-left" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=666ghj/MiroFish&type=date&legend=top-left" />
- </picture>
-</a>
+如果希望获得更好的人名、地名、事件 span 和关系候选质量，可以把 `GRAPH_UIE_MODEL` 改成其他 PaddleNLP Taskflow 兼容的 UIE 模型，或者通过 `GRAPH_UIE_TASK_PATH` 指向自己微调后的本地模型目录。更大的模型或领域微调模型通常会提升抽取质量，但会带来更高内存占用和更慢的抽取速度。
+
+## 测试和质量检查
+
+后端目标测试：
+
+```bash
+cd backend
+../.tools/bin/uv run python -m pytest \
+  tests/services/test_graph_enrichment_service.py \
+  tests/services/test_graph_store_types.py \
+  tests/services/test_graph_ingestion_service.py \
+  tests/services/test_local_graph_memory_updater.py \
+  tests/services/test_local_graph_service.py \
+  tests/services/test_chinese_ie_runtime.py \
+  tests/services/test_graph_builder_service.py \
+  tests/api/test_graph_build_route.py -q
+```
+
+前端构建：
+
+```bash
+cd frontend
+npm run build
+```
+
+真实案例图谱检查：
+
+```bash
+cd backend
+../.tools/bin/uv run python scripts/run_real_project_graph_smoke.py
+../.tools/bin/uv run python scripts/run_real_case_output_report.py
+../.tools/bin/uv run python scripts/run_calvino_graph_eval.py
+```
+
+Graphiti sidecar smoke：
+
+```bash
+cd backend
+GRAPH_RUNTIME_BACKEND=graphiti_sidecar ../.tools/bin/uv run python scripts/run_real_project_graph_smoke.py
+```
+
+## 当前限制
+
+- `uie-nano` 是为了便携性默认启用的本地 UIE 模型。追求更高抽取质量时，建议切换到更强的 PaddleNLP UIE 模型或本地微调任务路径。
+- 图谱 enrichment 会用透明的低置信边消除孤立节点，但不会生成全连接图。
+
+## 许可证与上游
+
+这是 MiroFish 的本地化衍生版本，保留原始 AGPL-3.0 许可证，并继续感谢 MiroFish/OASIS 生态提供的基础多智能体模拟工作流。
