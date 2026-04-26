@@ -175,6 +175,28 @@
             <!-- 输入区域 -->
             <div class="console-section">
               <div class="console-header">
+                <span class="console-label">Content Type</span>
+                <span class="console-meta">Graph extraction profile</span>
+              </div>
+              <div class="profile-selector">
+                <button
+                  v-for="option in contentProfileOptions"
+                  :key="option.value"
+                  type="button"
+                  class="profile-option"
+                  :class="{ active: formData.contentProfile === option.value }"
+                  :disabled="loading"
+                  @click="formData.contentProfile = option.value"
+                >
+                  <span class="profile-option-label">{{ option.label }}</span>
+                  <span class="profile-option-desc">{{ option.description }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- 输入区域 -->
+            <div class="console-section">
+              <div class="console-header">
                 <span class="console-label">{{ $t('home.simulationPrompt') }}</span>
               </div>
               <div class="input-wrapper">
@@ -221,8 +243,16 @@ const router = useRouter()
 
 // 表单数据
 const formData = ref({
-  simulationRequirement: ''
+  simulationRequirement: '',
+  contentProfile: 'auto'
 })
+
+const contentProfileOptions = [
+  { value: 'auto', label: 'Auto', description: 'Detect from text' },
+  { value: 'fiction_literary', label: 'Literary', description: 'Characters and plot relations' },
+  { value: 'news_analysis', label: 'News', description: 'Actors, institutions, events' },
+  { value: 'generic', label: 'Generic', description: 'General purpose graph' }
+]
 
 // 文件列表
 const files = ref([])
@@ -300,7 +330,7 @@ const startSimulation = () => {
   
   // 存储待上传的数据
   import('../store/pendingUpload.js').then(({ setPendingUpload }) => {
-    setPendingUpload(files.value, formData.value.simulationRequirement)
+    setPendingUpload(files.value, formData.value.simulationRequirement, formData.value.contentProfile)
     
     // 立即跳转到Process页面（使用特殊标识表示新建项目）
     router.push({
@@ -801,6 +831,47 @@ const startSimulation = () => {
   background: #FAFAFA;
 }
 
+.profile-selector {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.profile-option {
+  border: 1px solid #DDD;
+  background: #FAFAFA;
+  color: var(--black);
+  padding: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.2s ease, background 0.2s ease;
+}
+
+.profile-option.active {
+  border-color: var(--black);
+  background: var(--white);
+}
+
+.profile-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.profile-option-label {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.profile-option-desc {
+  display: block;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  color: #777;
+}
+
 .code-input {
   width: 100%;
   border: none;
@@ -892,6 +963,10 @@ const startSimulation = () => {
   .hero-logo {
     max-width: 200px;
     margin-bottom: 20px;
+  }
+
+  .profile-selector {
+    grid-template-columns: 1fr;
   }
 }
 </style>

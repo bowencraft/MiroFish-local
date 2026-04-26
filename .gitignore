@@ -44,6 +44,8 @@ htmlcov/
 # Cursor
 .cursor/
 .claude/
+.tools/
+.playwright-cli/
 
 # 文档与测试程序
 mydoc/

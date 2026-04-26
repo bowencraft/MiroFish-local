@@ -1,0 +1,37 @@
+{
+  "project_id": "political_network",
+  "graph_name": "Political Network",
+  "text": "李明加入改革委员会并担任顾问。王华与李明合作推动政策发布。委员会宣布发布会将在首都举行。",
+  "ontology": {
+    "entity_types": [
+      {
+        "name": "person",
+        "attributes": []
+      },
+      {
+        "name": "organization",
+        "attributes": []
+      },
+      {
+        "name": "location",
+        "attributes": []
+      },
+      {
+        "name": "event",
+        "attributes": []
+      }
+    ],
+    "edge_types": [
+      {
+        "name": "WORKS_FOR",
+        "source_entity_type": "person",
+        "target_entity_type": "organization"
+      },
+      {
+        "name": "RELATED_TO",
+        "source_entity_type": "person",
+        "target_entity_type": "person"
+      }
+    ]
+  }
+}

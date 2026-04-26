@@ -1,0 +1,8 @@
+{
+  "max_duplicate_name_clusters": 2,
+  "min_edge_count": 1,
+  "require_event_nodes": true,
+  "min_distinct_relation_types": 1,
+  "min_person_node_count": 10,
+  "min_relation_density": 0.04
+}

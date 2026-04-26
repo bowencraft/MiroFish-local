@@ -4,6 +4,7 @@ LLM客户端封装
 """
 
 import json
+import os
 import re
 from typing import Optional, Dict, Any, List
 from openai import OpenAI
@@ -23,6 +24,7 @@ class LLMClient:
         self.api_key = api_key or Config.LLM_API_KEY
         self.base_url = base_url or Config.LLM_BASE_URL
         self.model = model or Config.LLM_MODEL_NAME
+        self.timeout = float(os.environ.get("GRAPH_LLM_TIMEOUT_SECONDS", "20"))
         
         if not self.api_key:
             raise ValueError("LLM_API_KEY 未配置")
@@ -60,7 +62,8 @@ class LLMClient:
         
         if response_format:
             kwargs["response_format"] = response_format
-        
+        kwargs["timeout"] = self.timeout
+
         response = self.client.chat.completions.create(**kwargs)
         content = response.choices[0].message.content
         # 部分模型（如MiniMax M2.5）会在content中包含<think>思考内容，需要移除
@@ -101,3 +104,14 @@ class LLMClient:
         except json.JSONDecodeError:
             raise ValueError(f"LLM返回的JSON格式无效: {cleaned_response}")
 
+    def complete_json(
+        self,
+        prompt: str,
+        temperature: float = 0.0,
+        max_tokens: int = 4096,
+    ) -> Dict[str, Any]:
+        return self.chat_json(
+            messages=[{"role": "user", "content": prompt}],
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )

@@ -1,0 +1,33 @@
+{
+  "project_id": "family_succession",
+  "graph_name": "Family Succession",
+  "text": "梅达多继承了家族头衔。阿达尔达反对这次继承，并与梅达多发生争执。家族长老宣布继承仪式开始。",
+  "ontology": {
+    "entity_types": [
+      {
+        "name": "person",
+        "attributes": []
+      },
+      {
+        "name": "title",
+        "attributes": []
+      },
+      {
+        "name": "event",
+        "attributes": []
+      }
+    ],
+    "edge_types": [
+      {
+        "name": "INHERITS",
+        "source_entity_type": "person",
+        "target_entity_type": "title"
+      },
+      {
+        "name": "RELATED_TO",
+        "source_entity_type": "person",
+        "target_entity_type": "person"
+      }
+    ]
+  }
+}

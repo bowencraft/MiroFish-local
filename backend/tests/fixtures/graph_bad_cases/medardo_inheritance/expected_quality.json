@@ -1,0 +1,5 @@
+{
+  "max_duplicate_name_clusters": 0,
+  "min_edge_count": 1,
+  "require_event_nodes": false
+}

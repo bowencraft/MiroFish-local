@@ -1,0 +1,21 @@
+name: mirofish-graph-stack
+
+services:
+  neo4j:
+    image: neo4j:5.26
+    restart: unless-stopped
+    environment:
+      NEO4J_AUTH: ${GRAPH_NEO4J_USER:-neo4j}/${GRAPH_NEO4J_PASSWORD:-neo4jneo4j}
+    ports:
+      - "${GRAPH_NEO4J_HTTP_PORT:-17474}:7474"
+      - "${GRAPH_NEO4J_BOLT_PORT:-17687}:7687"
+    volumes:
+      - ../../data/graph-stack/neo4j:/data
+
+  qdrant:
+    image: qdrant/qdrant:v1.13.4
+    restart: unless-stopped
+    ports:
+      - "${GRAPH_QDRANT_PORT:-6333}:6333"
+    volumes:
+      - ../../data/graph-stack/qdrant:/qdrant/storage

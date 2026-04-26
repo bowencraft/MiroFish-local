@@ -21,7 +21,8 @@ from queue import Queue
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_locale, set_locale
-from .zep_graph_memory_updater import ZepGraphMemoryManager
+from .local_graph_memory_updater import LocalGraphMemoryManager
+from .simulation_langgraph import SimulationGraphRunner
 from .simulation_ipc import SimulationIPCClient, CommandType, IPCResponse
 
 logger = get_logger('mirofish.simulation_runner')
@@ -193,6 +194,73 @@ class SimulationRunState:
         return result
 
 
+class _SimulationRunnerLangGraphDelegate:
+    def __init__(self, runner_cls):
+        self._runner_cls = runner_cls
+
+    def load_simulation_state(self, simulation_id: str) -> dict[str, Any]:
+        state = self._runner_cls.get_run_state(simulation_id)
+        if state is None:
+            raise ValueError(f"模拟不存在: {simulation_id}")
+        return {"simulation_id": simulation_id, "state": state}
+
+    def dispatch_or_resume_platform_run(self, simulation_id: str, state_payload: dict[str, Any]) -> dict[str, Any]:
+        process = self._runner_cls._processes.get(simulation_id)
+        return {"process_running": bool(process and process.poll() is None)}
+
+    def collect_platform_actions(
+        self,
+        simulation_id: str,
+        state_payload: dict[str, Any],
+        positions: dict[str, int],
+    ) -> dict[str, Any]:
+        state = state_payload["state"]
+        result = self._runner_cls._poll_simulation_logs_once(
+            simulation_id,
+            state,
+            twitter_position=positions.get("twitter", 0),
+            reddit_position=positions.get("reddit", 0),
+        )
+        return {
+            "state": {"simulation_id": simulation_id, "state": result["state"]},
+            "positions": {
+                "twitter": result["twitter_position"],
+                "reddit": result["reddit_position"],
+            },
+            "process_running": result["process_running"],
+        }
+
+    def persist_memory_batch(self, simulation_id: str) -> dict[str, Any]:
+        updater = LocalGraphMemoryManager.get_updater(simulation_id)
+        if updater is None:
+            return {"checkpoint_writes": 0}
+        before = updater.get_stats()["checkpoint_writes"]
+        updater.flush()
+        after = updater.get_stats()["checkpoint_writes"]
+        return {"checkpoint_writes": max(after - before, 0)}
+
+    def update_run_state(self, simulation_id: str, state_payload: dict[str, Any]) -> None:
+        self._runner_cls._save_run_state(state_payload["state"])
+
+    def finalize_simulation(
+        self,
+        simulation_id: str,
+        state_payload: dict[str, Any],
+        process_running: bool,
+        positions: dict[str, int],
+    ) -> dict[str, Any]:
+        state = state_payload["state"]
+        if process_running:
+            return state_payload
+        finalized = self._runner_cls._finalize_simulation_monitor(
+            simulation_id,
+            state,
+            twitter_position=positions.get("twitter", 0),
+            reddit_position=positions.get("reddit", 0),
+        )
+        return {"simulation_id": simulation_id, "state": finalized}
+
+
 class SimulationRunner:
     """
     模拟运行器
@@ -226,6 +294,11 @@ class SimulationRunner:
     
     # 图谱记忆更新配置
     _graph_memory_enabled: Dict[str, bool] = {}  # simulation_id -> enabled
+
+    @classmethod
+    def _simulation_engine(cls) -> str:
+        settings = Config.get_graph_stack_settings()
+        return settings.simulation_engine
     
     @classmethod
     def get_run_state(cls, simulation_id: str) -> Optional[SimulationRunState]:
@@ -315,8 +388,8 @@ class SimulationRunner:
         simulation_id: str,
         platform: str = "parallel",  # twitter / reddit / parallel
         max_rounds: int = None,  # 最大模拟轮数（可选，用于截断过长的模拟）
-        enable_graph_memory_update: bool = False,  # 是否将活动更新到Zep图谱
-        graph_id: str = None  # Zep图谱ID（启用图谱更新时必需）
+        enable_graph_memory_update: bool = False,  # 是否将活动更新到本地图谱
+        graph_id: str = None  # 图谱ID（启用图谱更新时必需）
     ) -> SimulationRunState:
         """
         启动模拟
@@ -325,8 +398,8 @@ class SimulationRunner:
             simulation_id: 模拟ID
             platform: 运行平台 (twitter/reddit/parallel)
             max_rounds: 最大模拟轮数（可选，用于截断过长的模拟）
-            enable_graph_memory_update: 是否将Agent活动动态更新到Zep图谱
-            graph_id: Zep图谱ID（启用图谱更新时必需）
+            enable_graph_memory_update: 是否将 Agent 活动动态更新到本地图谱
+            graph_id: 图谱ID（启用图谱更新时必需）
             
         Returns:
             SimulationRunState
@@ -375,7 +448,7 @@ class SimulationRunner:
                 raise ValueError("启用图谱记忆更新时必须提供 graph_id")
             
             try:
-                ZepGraphMemoryManager.create_updater(simulation_id, graph_id)
+                LocalGraphMemoryManager.create_updater(simulation_id, graph_id)
                 cls._graph_memory_enabled[simulation_id] = True
                 logger.info(f"已启用图谱记忆更新: simulation_id={simulation_id}, graph_id={graph_id}")
             except Exception as e:
@@ -460,8 +533,11 @@ class SimulationRunner:
             current_locale = get_locale()
 
             # 启动监控线程
+            monitor_target = cls._monitor_simulation
+            if cls._simulation_engine() == "langgraph":
+                monitor_target = cls._monitor_simulation_via_langgraph
             monitor_thread = threading.Thread(
-                target=cls._monitor_simulation,
+                target=monitor_target,
                 args=(simulation_id, current_locale),
                 daemon=True
             )
@@ -477,7 +553,22 @@ class SimulationRunner:
             raise
         
         return state
-    
+
+    @classmethod
+    def _monitor_simulation_via_langgraph(cls, simulation_id: str, locale: str = "zh"):
+        set_locale(locale)
+        delegate = _SimulationRunnerLangGraphDelegate(cls)
+        runner = SimulationGraphRunner(delegate=delegate, poll_interval_seconds=2.0)
+        try:
+            runner.run(simulation_id)
+        except Exception as exc:
+            state = cls.get_run_state(simulation_id)
+            if state is not None:
+                state.runner_status = RunnerStatus.FAILED
+                state.error = str(exc)
+                cls._save_run_state(state)
+            logger.error("LangGraph simulation monitor failed: %s", exc)
+
     @classmethod
     def _monitor_simulation(cls, simulation_id: str, locale: str = 'zh'):
         """监控模拟进程，解析动作日志"""
@@ -553,32 +644,106 @@ class SimulationRunner:
             cls._save_run_state(state)
         
         finally:
+            cls._cleanup_runtime_resources(simulation_id)
+
+    @classmethod
+    def _poll_simulation_logs_once(
+        cls,
+        simulation_id: str,
+        state: SimulationRunState,
+        *,
+        twitter_position: int,
+        reddit_position: int,
+    ) -> dict[str, Any]:
+        sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
+        twitter_actions_log = os.path.join(sim_dir, "twitter", "actions.jsonl")
+        reddit_actions_log = os.path.join(sim_dir, "reddit", "actions.jsonl")
+        process = cls._processes.get(simulation_id)
+        if os.path.exists(twitter_actions_log):
+            twitter_position = cls._read_action_log(
+                twitter_actions_log, twitter_position, state, "twitter"
+            )
+        if os.path.exists(reddit_actions_log):
+            reddit_position = cls._read_action_log(
+                reddit_actions_log, reddit_position, state, "reddit"
+            )
+        process_running = bool(process and process.poll() is None)
+        return {
+            "state": state,
+            "twitter_position": twitter_position,
+            "reddit_position": reddit_position,
+            "process_running": process_running,
+        }
+
+    @classmethod
+    def _finalize_simulation_monitor(
+        cls,
+        simulation_id: str,
+        state: SimulationRunState,
+        *,
+        twitter_position: int,
+        reddit_position: int,
+    ) -> SimulationRunState:
+        sim_dir = os.path.join(cls.RUN_STATE_DIR, simulation_id)
+        twitter_actions_log = os.path.join(sim_dir, "twitter", "actions.jsonl")
+        reddit_actions_log = os.path.join(sim_dir, "reddit", "actions.jsonl")
+        process = cls._processes.get(simulation_id)
+
+        if os.path.exists(twitter_actions_log):
+            cls._read_action_log(twitter_actions_log, twitter_position, state, "twitter")
+        if os.path.exists(reddit_actions_log):
+            cls._read_action_log(reddit_actions_log, reddit_position, state, "reddit")
+
+        exit_code = process.returncode if process is not None and process.poll() is not None else 0
+        if exit_code == 0:
+            state.runner_status = RunnerStatus.COMPLETED
+            state.completed_at = datetime.now().isoformat()
+            logger.info(f"模拟完成: {simulation_id}")
+        else:
+            state.runner_status = RunnerStatus.FAILED
+            main_log_path = os.path.join(sim_dir, "simulation.log")
+            error_info = ""
+            try:
+                if os.path.exists(main_log_path):
+                    with open(main_log_path, 'r', encoding='utf-8') as f:
+                        error_info = f.read()[-2000:]
+            except Exception:
+                pass
+            state.error = f"进程退出码: {exit_code}, 错误: {error_info}"
+            logger.error(f"模拟失败: {simulation_id}, error={state.error}")
+
+        state.twitter_running = False
+        state.reddit_running = False
+        cls._save_run_state(state)
+        cls._cleanup_runtime_resources(simulation_id)
+        return state
+
+    @classmethod
+    def _cleanup_runtime_resources(cls, simulation_id: str):
             # 停止图谱记忆更新器
-            if cls._graph_memory_enabled.get(simulation_id, False):
-                try:
-                    ZepGraphMemoryManager.stop_updater(simulation_id)
-                    logger.info(f"已停止图谱记忆更新: simulation_id={simulation_id}")
-                except Exception as e:
-                    logger.error(f"停止图谱记忆更新器失败: {e}")
-                cls._graph_memory_enabled.pop(simulation_id, None)
-            
-            # 清理进程资源
-            cls._processes.pop(simulation_id, None)
-            cls._action_queues.pop(simulation_id, None)
-            
-            # 关闭日志文件句柄
-            if simulation_id in cls._stdout_files:
-                try:
-                    cls._stdout_files[simulation_id].close()
-                except Exception:
-                    pass
-                cls._stdout_files.pop(simulation_id, None)
-            if simulation_id in cls._stderr_files and cls._stderr_files[simulation_id]:
-                try:
-                    cls._stderr_files[simulation_id].close()
-                except Exception:
-                    pass
-                cls._stderr_files.pop(simulation_id, None)
+        if cls._graph_memory_enabled.get(simulation_id, False):
+            try:
+                LocalGraphMemoryManager.stop_updater(simulation_id)
+                logger.info(f"已停止图谱记忆更新: simulation_id={simulation_id}")
+            except Exception as e:
+                logger.error(f"停止图谱记忆更新器失败: {e}")
+            cls._graph_memory_enabled.pop(simulation_id, None)
+
+        cls._processes.pop(simulation_id, None)
+        cls._action_queues.pop(simulation_id, None)
+
+        if simulation_id in cls._stdout_files:
+            try:
+                cls._stdout_files[simulation_id].close()
+            except Exception:
+                pass
+            cls._stdout_files.pop(simulation_id, None)
+        if simulation_id in cls._stderr_files and cls._stderr_files[simulation_id]:
+            try:
+                cls._stderr_files[simulation_id].close()
+            except Exception:
+                pass
+            cls._stderr_files.pop(simulation_id, None)
     
     @classmethod
     def _read_action_log(
@@ -604,7 +769,7 @@ class SimulationRunner:
         graph_memory_enabled = cls._graph_memory_enabled.get(state.simulation_id, False)
         graph_updater = None
         if graph_memory_enabled:
-            graph_updater = ZepGraphMemoryManager.get_updater(state.simulation_id)
+            graph_updater = LocalGraphMemoryManager.get_updater(state.simulation_id)
         
         try:
             with open(log_path, 'r', encoding='utf-8') as f:
@@ -679,7 +844,7 @@ class SimulationRunner:
                             if action.round_num and action.round_num > state.current_round:
                                 state.current_round = action.round_num
                             
-                            # 如果启用了图谱记忆更新，将活动发送到Zep
+                            # 如果启用了图谱记忆更新，将活动发送到本地图谱
                             if graph_updater:
                                 graph_updater.add_activity_from_dict(action_data, platform)
                             
@@ -812,7 +977,7 @@ class SimulationRunner:
         # 停止图谱记忆更新器
         if cls._graph_memory_enabled.get(simulation_id, False):
             try:
-                ZepGraphMemoryManager.stop_updater(simulation_id)
+                LocalGraphMemoryManager.stop_updater(simulation_id)
                 logger.info(f"已停止图谱记忆更新: simulation_id={simulation_id}")
             except Exception as e:
                 logger.error(f"停止图谱记忆更新器失败: {e}")
@@ -1206,7 +1371,7 @@ class SimulationRunner:
         
         # 首先停止所有图谱记忆更新器（stop_all 内部会打印日志）
         try:
-            ZepGraphMemoryManager.stop_all()
+            LocalGraphMemoryManager.stop_all()
         except Exception as e:
             logger.error(f"停止图谱记忆更新器失败: {e}")
         cls._graph_memory_enabled.clear()
@@ -1765,4 +1930,3 @@ class SimulationRunner:
             results = results[:limit]
         
         return results
-

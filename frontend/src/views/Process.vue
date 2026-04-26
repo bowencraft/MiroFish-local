@@ -317,7 +317,7 @@
               <div class="detail-section">
                 <div class="detail-label">接口说明</div>
                 <div class="detail-content">
-                  基于生成的本体，将文档分块后调用 Zep API 构建知识图谱，提取实体和关系
+                  基于生成的本体，将文档分块后调用本地图谱链路构建知识图谱，提取实体和关系
                 </div>
               </div>
               
@@ -585,6 +585,7 @@ const handleNewProject = async () => {
       formDataObj.append('files', file)
     })
     formDataObj.append('simulation_requirement', pending.simulationRequirement)
+    formDataObj.append('content_profile', pending.contentProfile || 'auto')
     
     // 调用本体生成 API
     const response = await generateOntology(formDataObj)

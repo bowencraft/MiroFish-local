@@ -21,7 +21,7 @@ from openai import OpenAI
 from ..config import Config
 from ..utils.logger import get_logger
 from ..utils.locale import get_language_instruction, t
-from .zep_entity_reader import EntityNode, ZepEntityReader
+from .graph_entity_reader import EntityNode, GraphEntityReader
 
 logger = get_logger('mirofish.simulation_config')
 
@@ -988,4 +988,3 @@ class SimulationConfigGenerator:
                 "influence_weight": 1.0
             }
     
-

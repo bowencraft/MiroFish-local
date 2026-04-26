@@ -9,6 +9,7 @@ import re
 from typing import Dict, Any, List, Optional
 from ..utils.llm_client import LLMClient
 from ..utils.locale import get_language_instruction
+from .chinese_ie.profiles import detect_extraction_profile
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +30,7 @@ def _to_pascal_case(name: str) -> str:
 # 本体生成的系统提示词
 ONTOLOGY_SYSTEM_PROMPT = """你是一个专业的知识图谱本体设计专家。你的任务是分析给定的文本内容和模拟需求，设计适合**社交媒体舆论模拟**的实体类型和关系类型。
 
-**重要：你必须输出有效的JSON格式数据，不要输出任何其他内容。**
+**重要：你必须输出有效的 json 格式数据，不要输出任何其他内容。**
 
 ## 核心任务背景
 
@@ -186,7 +187,8 @@ class OntologyGenerator:
         self,
         document_texts: List[str],
         simulation_requirement: str,
-        additional_context: Optional[str] = None
+        additional_context: Optional[str] = None,
+        content_profile: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         生成本体定义
@@ -200,10 +202,12 @@ class OntologyGenerator:
             本体定义（entity_types, edge_types等）
         """
         # 构建用户消息
+        resolved_profile = self._resolve_content_profile(document_texts, content_profile)
         user_message = self._build_user_message(
             document_texts, 
             simulation_requirement,
-            additional_context
+            additional_context,
+            resolved_profile,
         )
         
         lang_instruction = get_language_instruction()
@@ -213,26 +217,36 @@ class OntologyGenerator:
             {"role": "user", "content": user_message}
         ]
         
-        # 调用LLM
-        result = self.llm_client.chat_json(
-            messages=messages,
-            temperature=0.3,
-            max_tokens=4096
-        )
+        # 调用LLM；失败时回退到本地启发式本体，避免阻塞新项目创建
+        try:
+            result = self.llm_client.chat_json(
+                messages=messages,
+                temperature=0.3,
+                max_tokens=2500
+            )
+        except Exception as exc:
+            logger.warning("LLM ontology generation failed, falling back to local schema: %s", exc)
+            result = self._build_fallback_ontology(
+                document_texts=document_texts,
+                simulation_requirement=simulation_requirement,
+                content_profile=resolved_profile,
+            )
         
         # 验证和后处理
         result = self._validate_and_process(result)
+        result["extraction_profile"] = resolved_profile
         
         return result
     
-    # 传给 LLM 的文本最大长度（5万字）
-    MAX_TEXT_LENGTH_FOR_LLM = 50000
+    # 传给 LLM 的文本最大长度。真实项目 PDF 在 1.6 万字附近已经出现超时，这里保守收紧。
+    MAX_TEXT_LENGTH_FOR_LLM = 12000
     
     def _build_user_message(
         self,
         document_texts: List[str],
         simulation_requirement: str,
-        additional_context: Optional[str]
+        additional_context: Optional[str],
+        content_profile: str,
     ) -> str:
         """构建用户消息"""
         
@@ -252,6 +266,10 @@ class OntologyGenerator:
 ## 文档内容
 
 {combined_text}
+
+## 内容类型
+
+{content_profile}
 """
         
         if additional_context:
@@ -261,7 +279,18 @@ class OntologyGenerator:
 {additional_context}
 """
         
-        message += """
+        if content_profile == "fiction_literary":
+            message += """
+请根据以上内容，设计适合文学/小说人物关系图谱和后续模拟的实体类型和关系类型。
+
+**文学/小说 profile 的额外规则**：
+1. 实体类型必须覆盖 Person、Place、Organization、Title、Event
+2. 可以包含 Role、Artifact、Time、Concept，但不要让抽象概念压过人物关系
+3. 关系类型必须优先覆盖 COURTS、MARRIES、OPPOSES、SPLIT_FROM、REUNITES_WITH、RULES_OVER、WITNESSES、PARTICIPATES_IN、KIN_OF、TREATS
+4. 不要把所有人物共现都设计成 RELATED_TO
+"""
+        else:
+            message += """
 请根据以上内容，设计适合社会舆论模拟的实体类型和关系类型。
 
 **必须遵守的规则**：
@@ -273,6 +302,218 @@ class OntologyGenerator:
 """
         
         return message
+
+    def _resolve_content_profile(self, document_texts: List[str], content_profile: Optional[str]) -> str:
+        requested = (content_profile or "auto").strip()
+        if requested and requested != "auto":
+            return requested
+        return detect_extraction_profile("\n".join(document_texts)).name
+
+    def _build_fallback_ontology(
+        self,
+        document_texts: List[str],
+        simulation_requirement: str,
+        content_profile: str = "generic",
+    ) -> Dict[str, Any]:
+        if content_profile == "fiction_literary":
+            return self._build_literary_fallback_ontology()
+
+        combined_text = "\n".join(document_texts)
+        hint_text = f"{simulation_requirement}\n{combined_text}"
+
+        entity_types = [
+            {
+                "name": "PublicFigure",
+                "description": "A prominent individual shaping public discussion.",
+                "attributes": [
+                    {"name": "full_name", "type": "text", "description": "Public figure name"},
+                    {"name": "stance", "type": "text", "description": "Likely public stance"},
+                ],
+                "examples": ["speaker", "candidate"],
+            },
+            {
+                "name": "Stakeholder",
+                "description": "A directly affected individual in the incident.",
+                "attributes": [
+                    {"name": "full_name", "type": "text", "description": "Stakeholder name"},
+                    {"name": "role", "type": "text", "description": "Role in the event"},
+                ],
+                "examples": ["complainant", "family member"],
+            },
+            {
+                "name": "Expert",
+                "description": "A specialist offering professional commentary.",
+                "attributes": [
+                    {"name": "full_name", "type": "text", "description": "Expert name"},
+                    {"name": "expertise", "type": "text", "description": "Area of expertise"},
+                ],
+                "examples": ["scholar", "lawyer"],
+            },
+            {
+                "name": "MediaOutlet",
+                "description": "A media organization that publishes coverage.",
+                "attributes": [
+                    {"name": "org_name", "type": "text", "description": "Media outlet name"},
+                    {"name": "channel_type", "type": "text", "description": "Type of media channel"},
+                ],
+                "examples": ["newspaper", "platform account"],
+            },
+            {
+                "name": "GovernmentAgency",
+                "description": "A public institution involved in oversight or response.",
+                "attributes": [
+                    {"name": "org_name", "type": "text", "description": "Agency name"},
+                    {"name": "jurisdiction", "type": "text", "description": "Area of authority"},
+                ],
+                "examples": ["regulator", "local authority"],
+            },
+            {
+                "name": "Company",
+                "description": "A business organization participating in the discussion.",
+                "attributes": [
+                    {"name": "org_name", "type": "text", "description": "Company name"},
+                    {"name": "industry", "type": "text", "description": "Industry or sector"},
+                ],
+                "examples": ["platform company", "employer"],
+            },
+            {
+                "name": "CommunityGroup",
+                "description": "A collective voice such as fans, residents, or advocacy groups.",
+                "attributes": [
+                    {"name": "group_name", "type": "text", "description": "Community group name"},
+                    {"name": "interest", "type": "text", "description": "Shared concern or interest"},
+                ],
+                "examples": ["supporters", "local community"],
+            },
+            {
+                "name": "OnlinePlatform",
+                "description": "A social or content platform hosting discourse.",
+                "attributes": [
+                    {"name": "platform_name", "type": "text", "description": "Platform name"},
+                    {"name": "platform_type", "type": "text", "description": "Type of platform"},
+                ],
+                "examples": ["forum", "social network"],
+            },
+            {
+                "name": "Person",
+                "description": "Any individual person not fitting other specific person types.",
+                "attributes": [
+                    {"name": "full_name", "type": "text", "description": "Full name of the person"},
+                    {"name": "role", "type": "text", "description": "Role or occupation"},
+                ],
+                "examples": ["ordinary citizen", "anonymous netizen"],
+            },
+            {
+                "name": "Organization",
+                "description": "Any organization not fitting other specific organization types.",
+                "attributes": [
+                    {"name": "org_name", "type": "text", "description": "Name of the organization"},
+                    {"name": "org_type", "type": "text", "description": "Type of organization"},
+                ],
+                "examples": ["small business", "community group"],
+            },
+        ]
+
+        edge_types = [
+            {
+                "name": "REPORTS_ON",
+                "description": "Publishes reporting about another actor or event.",
+                "source_targets": [{"source": "MediaOutlet", "target": "Person"}, {"source": "MediaOutlet", "target": "Organization"}],
+                "attributes": [],
+            },
+            {
+                "name": "RESPONDS_TO",
+                "description": "Issues a response to another actor.",
+                "source_targets": [{"source": "Person", "target": "Person"}, {"source": "Organization", "target": "Organization"}],
+                "attributes": [],
+            },
+            {
+                "name": "SUPPORTS",
+                "description": "Expresses support for another actor or group.",
+                "source_targets": [{"source": "Person", "target": "Person"}, {"source": "CommunityGroup", "target": "Person"}],
+                "attributes": [],
+            },
+            {
+                "name": "OPPOSES",
+                "description": "Expresses opposition to another actor or group.",
+                "source_targets": [{"source": "Person", "target": "Person"}, {"source": "Organization", "target": "Organization"}],
+                "attributes": [],
+            },
+            {
+                "name": "AFFILIATED_WITH",
+                "description": "Has a formal or informal affiliation.",
+                "source_targets": [{"source": "Person", "target": "Organization"}, {"source": "Stakeholder", "target": "CommunityGroup"}],
+                "attributes": [],
+            },
+            {
+                "name": "COMMENTS_ON",
+                "description": "Comments on the actions or statements of another actor.",
+                "source_targets": [{"source": "Expert", "target": "Person"}, {"source": "Person", "target": "Organization"}],
+                "attributes": [],
+            },
+            {
+                "name": "REGULATES",
+                "description": "Exercises supervision over an organization or platform.",
+                "source_targets": [{"source": "GovernmentAgency", "target": "Company"}, {"source": "GovernmentAgency", "target": "OnlinePlatform"}],
+                "attributes": [],
+            },
+        ]
+
+        summary = "Fallback ontology generated locally because remote LLM ontology generation failed."
+        if any(token in hint_text for token in ("媒体", "报道", "新闻")):
+            summary += " The text appears media-heavy."
+        if any(token in hint_text for token in ("政府", "监管", "部门")):
+            summary += " Government oversight is likely important."
+
+        return {
+            "entity_types": entity_types,
+            "edge_types": edge_types,
+            "analysis_summary": summary,
+        }
+
+    def _build_literary_fallback_ontology(self) -> Dict[str, Any]:
+        def attr(name: str, description: str) -> Dict[str, str]:
+            return {"name": name, "type": "text", "description": description}
+
+        entity_types = [
+            {"name": "Person", "description": "A named character, author, narrator, or individual.", "attributes": [attr("full_name", "Canonical name"), attr("role", "Narrative role")], "examples": ["梅达多子爵", "帕梅拉"]},
+            {"name": "Place", "description": "A location, region, battlefield, village, or domain.", "attributes": [attr("place_name", "Canonical place name")], "examples": ["泰拉尔巴", "波希米亚"]},
+            {"name": "Organization", "description": "A group, faction, community, army, or institution.", "attributes": [attr("org_name", "Canonical organization name")], "examples": ["居民", "军队"]},
+            {"name": "Title", "description": "A rank, office, nobility title, or identity title.", "attributes": [attr("title_text", "Title text")], "examples": ["子爵", "骑士"]},
+            {"name": "Event", "description": "A plot event or action that connects characters.", "attributes": [attr("event_name", "Event name")], "examples": ["决斗", "婚礼"]},
+            {"name": "Role", "description": "A supporting social or narrative role.", "attributes": [attr("role_text", "Role text")], "examples": ["牧羊女", "医生"]},
+            {"name": "Artifact", "description": "A relevant object, weapon, document, or device.", "attributes": [attr("artifact_name", "Artifact name")], "examples": ["炮弹", "义肢"]},
+            {"name": "Time", "description": "A time period, year, or narrative moment.", "attributes": [attr("time_text", "Time expression")], "examples": ["十七世纪"]},
+            {"name": "Concept", "description": "A theme or concept used in analysis.", "attributes": [attr("concept_text", "Concept text")], "examples": ["分裂", "完整性"]},
+            {"name": "Group", "description": "A collective group, crowd, faction, or community voice.", "attributes": [attr("group_name", "Group name")], "examples": ["居民", "社群"]},
+        ]
+        edge_types = [
+            self._edge("COURTS", "Person", "Person", "A character courts or pursues another character."),
+            self._edge("MARRIES", "Person", "Person", "A character marries or attempts marriage with another."),
+            self._edge("OPPOSES", "Person", "Person", "A character opposes or conflicts with another."),
+            self._edge("SPLIT_FROM", "Person", "Person", "A character is split from or contrasted with another self."),
+            self._edge("REUNITES_WITH", "Person", "Person", "A character reunites with another or another self."),
+            self._edge("RULES_OVER", "Person", "Place", "A character rules or controls a place."),
+            self._edge("WITNESSES", "Person", "Event", "A character witnesses an event."),
+            self._edge("PARTICIPATES_IN", "Person", "Event", "A character participates in an event."),
+            self._edge("KIN_OF", "Person", "Person", "A family or kinship relation."),
+            self._edge("TREATS", "Person", "Person", "A character treats, heals, or repairs another."),
+        ]
+        return {
+            "entity_types": entity_types,
+            "edge_types": edge_types,
+            "analysis_summary": "Literary fallback ontology generated locally for character, place, event, and relationship extraction.",
+        }
+
+    def _edge(self, name: str, source: str, target: str, description: str) -> Dict[str, Any]:
+        return {
+            "name": name,
+            "description": description,
+            "source_targets": [{"source": source, "target": target}],
+            "source_entity_type": source.lower(),
+            "target_entity_type": target.lower(),
+            "attributes": [],
+        }
     
     def _validate_and_process(self, result: Dict[str, Any]) -> Dict[str, Any]:
         """验证和后处理结果"""
@@ -289,7 +530,7 @@ class OntologyGenerator:
         # 记录原始名称到 PascalCase 的映射，用于后续修正 edge 的 source_targets 引用
         entity_name_map = {}
         for entity in result["entity_types"]:
-            # 强制将 entity name 转为 PascalCase（Zep API 要求）
+            # 强制将 entity name 转为 PascalCase（图谱 schema 要求）
             if "name" in entity:
                 original_name = entity["name"]
                 entity["name"] = _to_pascal_case(original_name)
@@ -306,7 +547,7 @@ class OntologyGenerator:
         
         # 验证关系类型
         for edge in result["edge_types"]:
-            # 强制将 edge name 转为 SCREAMING_SNAKE_CASE（Zep API 要求）
+            # 强制将 edge name 转为 SCREAMING_SNAKE_CASE（图谱 schema 要求）
             if "name" in edge:
                 original_name = edge["name"]
                 edge["name"] = original_name.upper()
@@ -325,7 +566,7 @@ class OntologyGenerator:
             if len(edge.get("description", "")) > 100:
                 edge["description"] = edge["description"][:97] + "..."
         
-        # Zep API 限制：最多 10 个自定义实体类型，最多 10 个自定义边类型
+        # 当前实现限制：最多 10 个自定义实体类型，最多 10 个自定义边类型
         MAX_ENTITY_TYPES = 10
         MAX_EDGE_TYPES = 10
 
@@ -413,8 +654,8 @@ class OntologyGenerator:
             '由MiroFish自动生成，用于社会舆论模拟',
             '"""',
             '',
-            'from pydantic import Field',
-            'from zep_cloud.external_clients.ontology import EntityModel, EntityText, EdgeModel',
+            'from pydantic import BaseModel, Field',
+            'from typing import Optional',
             '',
             '',
             '# ============== 实体类型定义 ==============',
@@ -426,7 +667,7 @@ class OntologyGenerator:
             name = entity["name"]
             desc = entity.get("description", f"A {name} entity.")
             
-            code_lines.append(f'class {name}(EntityModel):')
+            code_lines.append(f'class {name}(BaseModel):')
             code_lines.append(f'    """{desc}"""')
             
             attrs = entity.get("attributes", [])
@@ -434,7 +675,7 @@ class OntologyGenerator:
                 for attr in attrs:
                     attr_name = attr["name"]
                     attr_desc = attr.get("description", attr_name)
-                    code_lines.append(f'    {attr_name}: EntityText = Field(')
+                    code_lines.append(f'    {attr_name}: Optional[str] = Field(')
                     code_lines.append(f'        description="{attr_desc}",')
                     code_lines.append(f'        default=None')
                     code_lines.append(f'    )')
@@ -454,7 +695,7 @@ class OntologyGenerator:
             class_name = ''.join(word.capitalize() for word in name.split('_'))
             desc = edge.get("description", f"A {name} relationship.")
             
-            code_lines.append(f'class {class_name}(EdgeModel):')
+            code_lines.append(f'class {class_name}(BaseModel):')
             code_lines.append(f'    """{desc}"""')
             
             attrs = edge.get("attributes", [])
@@ -462,7 +703,7 @@ class OntologyGenerator:
                 for attr in attrs:
                     attr_name = attr["name"]
                     attr_desc = attr.get("description", attr_name)
-                    code_lines.append(f'    {attr_name}: EntityText = Field(')
+                    code_lines.append(f'    {attr_name}: Optional[str] = Field(')
                     code_lines.append(f'        description="{attr_desc}",')
                     code_lines.append(f'        default=None')
                     code_lines.append(f'    )')
@@ -503,4 +744,3 @@ class OntologyGenerator:
         code_lines.append('}')
         
         return '\n'.join(code_lines)
-

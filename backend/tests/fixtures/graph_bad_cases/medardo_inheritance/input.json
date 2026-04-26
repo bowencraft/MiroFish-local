@@ -1,0 +1,29 @@
+{
+  "project_id": "medardo_inheritance",
+  "graph_name": "Medardo Inheritance",
+  "text": "梅达多继承了泰拉尔巴家族的头衔。阿达尔达与梅达多讨论了这次继承。",
+  "ontology": {
+    "entity_types": [
+      {
+        "name": "person",
+        "attributes": []
+      },
+      {
+        "name": "title",
+        "attributes": []
+      }
+    ],
+    "edge_types": [
+      {
+        "name": "INHERITS",
+        "source_entity_type": "person",
+        "target_entity_type": "title"
+      },
+      {
+        "name": "RELATED_TO",
+        "source_entity_type": "person",
+        "target_entity_type": "person"
+      }
+    ]
+  }
+}
