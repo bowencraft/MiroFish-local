@@ -36,4 +36,3 @@ class Neo4jQdrantGraphStore:
         if snapshot is None:
             return GraphSnapshot(graph_id=graph_id)
         return snapshot
-

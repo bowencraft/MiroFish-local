@@ -49,4 +49,3 @@ def test_graphiti_sidecar_client_surfaces_transport_errors(monkeypatch):
 
     with pytest.raises(RuntimeError, match="Graphiti sidecar request failed"):
         client.invoke("health", {})
-
